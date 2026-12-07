@@ -24,6 +24,8 @@ DEFAULTS = {
     "rzi_name": "РЗИ ПАЗАРДЖИК",
     "avg_tolerance_pct": 1.0,
     "mun_avg_mode": "formula",     # formula / sum
+    "cons_with_sources": True,     # обобщаване: листове на всеки файл + формули
+    "cons_average_rows": True,     # обобщаване: средни стойности и % се осредняват
     "last_page": 0,
 }
 

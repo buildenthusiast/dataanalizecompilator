@@ -24,7 +24,7 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt pyinstaller pillow
       - name: Smoke test (imports)
-        run: python -c "import app.core.annual_compare, app.core.budget_lzbp, app.core.municipal, app.ui.main_window"
+        run: python -c "import app.core.annual_compare, app.core.budget_lzbp, app.core.municipal, app.core.consolidate, app.ui.main_window"
       - name: Make icon
         run: python tools/make_icon.py
       - name: Build exe

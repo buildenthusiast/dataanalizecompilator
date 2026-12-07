@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (QApplication, QHBoxLayout, QListWidget, QListWidg
 
 from .. import APP_NAME, VERSION, updater
 from ..settings import Settings
-from .pages import AnnualPage, BudgetLzbpPage, MunicipalPage
+from .pages import AnnualPage, BudgetLzbpPage, ConsolidatePage, MunicipalPage
 from .settings_page import SettingsPage
 
 
@@ -106,7 +106,7 @@ class MainWindow(QMainWindow):
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
         self.nav = QListWidget()
-        self.nav.setFixedWidth(250)
+        self.nav.setFixedWidth(270)
         self.nav.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.nav.setIconSize(QSize(22, 22))
         self.nav.setStyleSheet("""
@@ -126,20 +126,23 @@ class MainWindow(QMainWindow):
         self.annual = AnnualPage(self.s)
         self.lzbp = BudgetLzbpPage(self.s)
         self.mun = MunicipalPage(self.s)
+        self.cons = ConsolidatePage(self.s)
         self.settings_page = SettingsPage(self.s)
         pages = [
             ("Годишни отчети ЛЗБП", st.standardIcon(QStyle.SP_FileDialogContentsView), self.annual),
             ("Бюджетни прогнози ЛЗБП", st.standardIcon(QStyle.SP_FileDialogDetailedView), self.lzbp),
             ("Бюджетни прогнози общини", st.standardIcon(QStyle.SP_DirIcon), self.mun),
+            ("Обобщаване на файлове", st.standardIcon(QStyle.SP_FileDialogNewFolder), self.cons),
             ("Настройки", st.standardIcon(QStyle.SP_FileDialogListView), self.settings_page),
         ]
+        self.tasks = (self.annual, self.lzbp, self.mun, self.cons)
         for name, icon, page in pages:
             QListWidgetItem(icon, name, self.nav)
             self.stack.addWidget(page)
         self.nav.currentRowChanged.connect(self._page)
         self.nav.setCurrentRow(min(self.s.get("last_page"), len(pages) - 1))
 
-        for p in (self.annual, self.lzbp, self.mun):
+        for p in self.tasks:
             p.finished.connect(self.notify)
         self.settings_page.theme_changed.connect(lambda t: apply_theme(QApplication.instance(), t))
         self.settings_page.thresholds_changed.connect(self.annual.refresh_legend)
@@ -162,7 +165,8 @@ class MainWindow(QMainWindow):
         act_show = QAction("Покажи", self)
         act_show.triggered.connect(self.show_normal)
         menu.addAction(act_show)
-        for i, name in enumerate(["Годишни отчети ЛЗБП", "Бюджетни прогнози ЛЗБП", "Бюджетни прогнози общини"]):
+        for i, page in enumerate(self.tasks):
+            name = page.title
             a = QAction(name, self)
             a.triggered.connect(lambda _=False, idx=i: (self.nav.setCurrentRow(idx), self.show_normal()))
             menu.addAction(a)
@@ -203,7 +207,7 @@ class MainWindow(QMainWindow):
         QApplication.instance().quit()
 
     def quit(self):
-        busy = any(p.worker and p.worker.isRunning() for p in (self.annual, self.lzbp, self.mun))
+        busy = any(p.worker and p.worker.isRunning() for p in self.tasks)
         if busy and QMessageBox.question(self, "Изход", "Има обработка в момента. Да се затвори ли програмата?") \
                 != QMessageBox.Yes:
             return
