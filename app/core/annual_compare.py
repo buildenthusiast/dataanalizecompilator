@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
-from .readers import SUPPORTED_EXT, Grid, load_grid, sheet_names, to_number
+from .readers import SUPPORTED_EXT, Grid, load_grid, open_openpyxl, sheet_names, to_number
 
 READY_SUFFIX = " ГОТОВИ"
 DIFF_SHEET = "Разлики"
@@ -363,8 +363,8 @@ def write_output(src: Path, dst: Path, diffs: list[CellDiff], old_labels: list[s
     from openpyxl.styles import Alignment, Font, PatternFill
 
     ext = src.suffix.lower()
-    if ext in (".xlsx", ".xlsm"):
-        wb = openpyxl.load_workbook(src, keep_vba=(ext == ".xlsm"))
+    wb = open_openpyxl(src, keep_vba=(ext == ".xlsm"))
+    if wb is not None and ext in (".xlsx", ".xlsm"):
         out_path = dst
     else:
         # .xls / .ods не могат да се запишат директно - правим .xlsx със стойностите

@@ -41,6 +41,13 @@ class Worker(QThread):
         try:
             res = self.fn(*self.args, log=self.log.emit, progress=self.progress.emit, **self.kwargs)
             self.done.emit(res)
+        except (RuntimeError, ValueError) as e:
+            # очаквани грешки (нечетим файл, липсващи данни) - само съобщението, без технически подробности
+            from ..core.readers import ReadError
+            if isinstance(e, (ReadError, RuntimeError)) and not isinstance(e, NotImplementedError):
+                self.failed.emit(str(e))
+            else:
+                self.failed.emit(f"{e}\n\n{traceback.format_exc()}")
         except Exception as e:  # noqa: BLE001
             self.failed.emit(f"{e}\n\n{traceback.format_exc()}")
 
