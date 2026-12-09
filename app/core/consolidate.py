@@ -21,7 +21,7 @@ from typing import Callable
 
 from .budget_common import (GREEN_HEX, RED_HEX, clean_number, copy_sheet, is_formula, open_for_edit,
                             ready_folder, safe_title, sheet_ref)
-from .readers import SUPPORTED_EXT, Grid, load_grid
+from .readers import SUPPORTED_EXT, Grid, detect_format, load_grid
 
 SOURCES_SHEET = "Източници"
 
@@ -38,18 +38,25 @@ def _is_year(v: float) -> bool:
     return float(v).is_integer() and 1990 <= v <= 2100
 
 
+def _fmt(p: Path) -> str:
+    try:
+        return detect_format(p)
+    except OSError:
+        return "unknown"
+
+
 def default_output(files: list[Path]) -> Path:
     """Папка „... ГОТОВИ“ до първия файл, име „Обобщено - <първия файл>“."""
     base = choose_base(files)
-    ext = base.suffix.lower() if base.suffix.lower() in (".xlsx", ".xlsm") else ".xlsx"
+    ext = ".xlsm" if base.suffix.lower() == ".xlsm" and _fmt(base).startswith("ooxml") else ".xlsx"
     return ready_folder(files[0].parent) / f"Обобщено - {base.stem}{ext}"
 
 
-def choose_base(files: list[Path]) -> Path:
-    """Образецът е първият файл; .xls/.ods се ползват само ако няма .xlsx/.xlsm."""
-    if files[0].suffix.lower() in (".xlsx", ".xlsm"):
-        return files[0]
-    return next((p for p in files if p.suffix.lower() in (".xlsx", ".xlsm")), files[0])
+def choose_base(files: list[Path], unreadable: set[Path] | frozenset = frozenset()) -> Path:
+    """Образецът е първият файл, който по съдържание е .xlsx/.xlsm (за да се запази оформлението);
+    ако няма такъв - първият прочетен файл."""
+    readable = [p for p in files if p not in unreadable] or files
+    return next((p for p in readable if _fmt(p).startswith("ooxml")), readable[0])
 
 
 def match_sheets(base_names: list[str], names: list[str]) -> dict[str, str]:
@@ -178,8 +185,6 @@ def run(files: list[Path], out_path: Path | None = None, with_sources: bool = Tr
     files = [p for p in files if p.suffix.lower() in SUPPORTED_EXT and not p.name.startswith("~$")]
     if len(files) < 2:
         raise RuntimeError("Изберете поне два файла (.xlsx, .xlsm, .xls или .ods).")
-    base = choose_base(files)
-    files = [base] + [p for p in files if p != base]
     total_steps = len(files) + 2
     step = 0
 
@@ -190,36 +195,48 @@ def run(files: list[Path], out_path: Path | None = None, with_sources: bool = Tr
             progress(step, total_steps)
 
     log(f"Файлове за обобщаване: {len(files)}")
-    log(f"Образец (оформление, текстове и формули): {base.name}")
 
-    # --- четене
+    # --- четене (един нечетим файл не спира обобщаването на останалите)
+    loaded: dict[Path, Grid] = {}
+    errors: dict[Path, str] = {}
+    for p in files:
+        try:
+            loaded[p] = load_grid(p)
+        except Exception as e:  # noqa: BLE001
+            errors[p] = str(e)
+            log(f"  ✗ {e}")
+        tick()
+    if len(loaded) < 2:
+        msg = "Прочетени са по-малко от два файла - няма какво да се обобщи."
+        if errors:
+            msg += "\n\nНечетими файлове:\n" + "\n\n".join(errors.values())
+        raise RuntimeError(msg)
+    base = choose_base(files, set(errors))
+    files = [base] + [p for p in files if p != base]
+    log(f"Образец (оформление, текстове и формули): {base.name}")
+    base_grid = loaded[base]
+    base_names = list(base_grid)
     grids: list[Grid | None] = []
     infos: list[FileInfo] = []
-    base_grid = load_grid(base)
-    base_names = list(base_grid)
     for p in files:
         info = FileInfo(p)
         infos.append(info)
-        try:
-            g = base_grid if p == base else load_grid(p)
-            info.matched = match_sheets(base_names, list(g))
-            info.extra = [n for n in g if n not in info.matched.values()]
-            grids.append(g)
-            missing = [b for b in base_names if b not in info.matched]
-            note = f"листове: {len(info.matched)} от {len(base_names)}"
-            if missing:
-                note += f"; липсват: {', '.join(missing)}"
-            if info.extra:
-                note += f"; не са в образеца (пропуснати): {', '.join(info.extra)}"
-            log(f"  {'✓' if not missing else '!'} {p.name}: {note}")
-        except Exception as e:  # noqa: BLE001
-            info.error = str(e)
+        if p in errors:
+            info.error = errors[p]
             grids.append(None)
-            log(f"  ✗ {p.name}: не може да се прочете: {e}")
-        tick()
+            continue
+        g = loaded[p]
+        info.matched = match_sheets(base_names, list(g))
+        info.extra = [n for n in g if n not in info.matched.values()]
+        grids.append(g)
+        missing = [b for b in base_names if b not in info.matched]
+        note = f"листове: {len(info.matched)} от {len(base_names)}"
+        if missing:
+            note += f"; липсват: {', '.join(missing)}"
+        if info.extra:
+            note += f"; не са в образеца (пропуснати): {', '.join(info.extra)}"
+        log(f"  {'✓' if not missing else '!'} {p.name}: {note}")
     ok = [(i, g) for i, g in zip(infos, grids) if g is not None]
-    if len(ok) < 2:
-        raise RuntimeError("Прочетен е само един файл - няма какво да се обобщи.")
 
     # --- сумиране
     wb, ext = open_for_edit(base)
@@ -334,5 +351,7 @@ def run(files: list[Path], out_path: Path | None = None, with_sources: bool = Tr
     avg_total = sum(si.averaged for si in sheet_infos)
     log(f"Листове: {len(base_names)}, сумирани клетки: {total}"
         + (f", осреднени (средни стойности и %): {avg_total}" if avg_total else ""))
+    if errors:
+        log(f"ВНИМАНИЕ: не са включени {len(errors)} нечетими файла (виж по-горе и лист „{SOURCES_SHEET}“).")
     log(f"Готово. Обобщеният файл е: {out_path}")
     return out_path, sheet_infos, infos

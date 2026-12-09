@@ -5,7 +5,7 @@ import re
 import shutil
 from pathlib import Path
 
-from .readers import Grid, load_grid, to_number
+from .readers import Grid, load_grid, open_openpyxl, to_number
 
 READY_SUFFIX = " ГОТОВИ"
 RED_HEX = "FFC7CE"
@@ -31,8 +31,13 @@ def open_for_edit(path: Path):
     Връща (workbook, разширение_за_запис)."""
     import openpyxl
     ext = path.suffix.lower()
-    if ext in (".xlsx", ".xlsm"):
-        return openpyxl.load_workbook(path, keep_vba=(ext == ".xlsm")), ext
+    keep_vba = ext == ".xlsm"
+    wb = open_openpyxl(path, keep_vba=keep_vba)
+    if wb is not None:
+        # .xlsx/.xlsm по съдържание; ако разширението е било грешно (напр. .xls), записваме като .xlsx
+        if wb.vba_archive is not None:
+            return wb, ".xlsm"
+        return wb, ".xlsx"
     wb = openpyxl.Workbook()
     wb.remove(wb.active)
     for sname, rows in load_grid(path).items():
